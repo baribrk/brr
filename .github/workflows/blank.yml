@@ -76,38 +76,40 @@ jobs:
       - name: Restore
         shell: pwsh
         run: |
-          dotnet restore "$env:PROJECT_ROOT\BARI_MACRO.sln"
+          dotnet restore "$env:PROJECT_ROOT\BARI_MACRO.sln" 2>&1 |
+            Tee-Object -FilePath restore.log
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
 
-      # STEP 4: Build
+      # STEP 4: Build solution (no RID at solution level)
       - name: Build
         shell: pwsh
         run: |
           dotnet build "$env:PROJECT_ROOT\BARI_MACRO.sln" `
             -c Release `
-            -r win-x64 `
-            --no-restore
+            --no-restore 2>&1 |
+            Tee-Object -FilePath build.log
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
 
-      # STEP 5: Run tests
+      # STEP 5: Run logic tests
       - name: Tests
         shell: pwsh
         run: |
           dotnet run `
             --project "$env:PROJECT_ROOT\tests\BariMacro.Tests\BariMacro.Tests.csproj" `
-            -c Release
+            -c Release 2>&1 |
+            Tee-Object -FilePath test.log
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
 
-      # STEP 6: Publish EXE
+      # STEP 6: Publish Windows x64 EXE
       - name: Publish Windows x64 EXE
         shell: pwsh
         run: |
@@ -120,7 +122,8 @@ jobs:
             --self-contained true `
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
-            -o $publishDir
+            -o $publishDir 2>&1 |
+            Tee-Object -FilePath publish.log
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
@@ -132,7 +135,7 @@ jobs:
 
           Write-Host "EXE generated successfully."
 
-      # STEP 7: Upload final files
+      # STEP 7: Upload EXE and logs
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         if: always()
@@ -140,4 +143,8 @@ jobs:
           name: BARI-MACRO-2.0.0-Windows-x64
           path: |
             publish/
+            restore.log
+            build.log
+            test.log
+            publish.log
           if-no-files-found: warn
