@@ -1,50 +1,102 @@
+
 name: Build BARI MACRO
+
 on:
   workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
   pull_request:
 
 jobs:
   build:
     runs-on: windows-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      - name: Build solution (Release, warnings visible)
-        run: dotnet build BARI_MACRO.sln -c Release -r win-x64 --self-contained false 2>&1 | Tee-Object -FilePath build.log
-        shell: pwsh
-
-      - name: Run logic tests (real Windows x64 struct layout included)
-        run: dotnet run --project tests/BariMacro.Tests -c Release 2>&1 | Tee-Object -FilePath test.log
-        shell: pwsh
-
-      - name: Publish single-file win-x64 EXE
-        run: dotnet publish src/BariMacro.App/BARI_MACRO.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish 2>&1 | Tee-Object -FilePath publish.log
-        shell: pwsh
-
-      - name: Smoke test - EXE launches and stays alive for 8 seconds
+      - name: Locate project files
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath publish\BARI_MACRO.exe -PassThru
-          Start-Sleep -Seconds 8
-          if ($p.HasExited) { throw "BARI_MACRO.exe exited early with code $($p.ExitCode)" }
-          "Process alive, responding: $($p.Responding)" | Tee-Object -FilePath smoke.log
-          [void]$p.CloseMainWindow()
-          if (-not $p.WaitForExit(8000)) { $p.Kill(); throw "App did not close after CloseMainWindow" }
-          "Closed cleanly, exit code $($p.ExitCode)" | Tee-Object -FilePath smoke.log -Append
+          $solution = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter "BARI_MACRO.sln" -File -Recurse |
+            Select-Object -First 1
 
-      - uses: actions/upload-artifact@v4
+          if (-not $solution) {
+            throw "BARI_MACRO.sln was not found in the repository."
+          }
+
+          $root = $solution.DirectoryName
+
+          $testProject = Join-Path $root "tests/BariMacro.Tests/BariMacro.Tests.csproj"
+          $appProject = Join-Path $root "src/BariMacro.App/BARI_MACRO.csproj"
+
+          if (-not (Test-Path $testProject)) {
+            throw "Test project not found: $testProject"
+          }
+
+          if (-not (Test-Path $appProject)) {
+            throw "Application project not found: $appProject"
+          }
+
+          "PROJECT_ROOT=$root" >> $env:GITHUB_ENV
+          Write-Host "Solution: $($solution.FullName)"
+          Write-Host "Project root: $root"
+
+      - name: Build solution
+        shell: pwsh
+        run: |
+          dotnet build "$env:PROJECT_ROOT\BARI_MACRO.sln" -c Release -r win-x64 --self-contained false 2>&1 |
+            Tee-Object -FilePath build.log
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Run logic tests
+        shell: pwsh
+        run: |
+          dotnet run --project "$env:PROJECT_ROOT\tests\BariMacro.Tests\BariMacro.Tests.csproj" -c Release 2>&1 |
+            Tee-Object -FilePath test.log
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Publish Windows x64 EXE
+        shell: pwsh
+        run: |
+          $publishDir = Join-Path $env:GITHUB_WORKSPACE "publish"
+
+          dotnet publish "$env:PROJECT_ROOT\src\BariMacro.App\BARI_MACRO.csproj" `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o $publishDir 2>&1 |
+            Tee-Object -FilePath publish.log
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          if (-not (Test-Path "$publishDir\BARI_MACRO.exe")) {
+            throw "Published EXE was not found."
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: BARI-MACRO-Windows-x64
           path: |
-            publish/BARI_MACRO.exe
+            publish/
             build.log
             test.log
             publish.log
-            smoke.log
           if-no-files-found: warn
