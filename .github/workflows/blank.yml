@@ -1,4 +1,4 @@
-name: Build BARI MACRO
+name: Build BARI MACRO 2.0.1
 
 on:
   workflow_dispatch:
@@ -11,22 +11,24 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      # STEP 1: Checkout
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # STEP 2: Setup .NET 8
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      # STEP 1: Extract BARI MACRO 2.0.0 ZIP
+      # STEP 3: Extract BARI MACRO 2.0.1 ZIP
       - name: Extract ZIP
         shell: pwsh
         run: |
-          $zipPath = Join-Path $env:GITHUB_WORKSPACE "BARI_MACRO_2.0.0_Source.zip"
+          $zipPath = Join-Path $env:GITHUB_WORKSPACE "BARI_MACRO_2.0.1_Source.zip"
 
           if (-not (Test-Path $zipPath)) {
-            throw "BARI_MACRO_2.0.0_Source.zip was not found in repository root."
+            throw "BARI_MACRO_2.0.1_Source.zip was not found in repository root."
           }
 
           $extractDir = Join-Path $env:RUNNER_TEMP "BARI_MACRO_SOURCE"
@@ -38,10 +40,8 @@ jobs:
           Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
 
           Write-Host "ZIP extracted successfully."
-          Get-ChildItem $extractDir -Recurse -File |
-            Select-Object -First 30 FullName
 
-      # STEP 2: Locate solution and projects
+      # STEP 4: Locate solution and projects
       - name: Locate project
         shell: pwsh
         run: |
@@ -51,100 +51,4 @@ jobs:
             Select-Object -First 1
 
           if (-not $solution) {
-            throw "BARI_MACRO.sln not found inside extracted ZIP."
-          }
-
-          $root = $solution.DirectoryName
-
-          $testProject = Join-Path $root "tests/BariMacro.Tests/BariMacro.Tests.csproj"
-          $appProject = Join-Path $root "src/BariMacro.App/BARI_MACRO.csproj"
-
-          if (-not (Test-Path $testProject)) {
-            throw "Test project not found: $testProject"
-          }
-
-          if (-not (Test-Path $appProject)) {
-            throw "Application project not found: $appProject"
-          }
-
-          "PROJECT_ROOT=$root" >> $env:GITHUB_ENV
-
-          Write-Host "Solution: $($solution.FullName)"
-          Write-Host "Project root: $root"
-
-      # STEP 3: Restore dependencies
-      - name: Restore
-        shell: pwsh
-        run: |
-          dotnet restore "$env:PROJECT_ROOT\BARI_MACRO.sln" 2>&1 |
-            Tee-Object -FilePath restore.log
-
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-      # STEP 4: Build solution (no RID at solution level)
-      - name: Build
-        shell: pwsh
-        run: |
-          dotnet build "$env:PROJECT_ROOT\BARI_MACRO.sln" `
-            -c Release `
-            --no-restore 2>&1 |
-            Tee-Object -FilePath build.log
-
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-      # STEP 5: Run logic tests
-      - name: Tests
-        shell: pwsh
-        run: |
-          dotnet run `
-            --project "$env:PROJECT_ROOT\tests\BariMacro.Tests\BariMacro.Tests.csproj" `
-            -c Release 2>&1 |
-            Tee-Object -FilePath test.log
-
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-      # STEP 6: Publish Windows x64 EXE
-      - name: Publish Windows x64 EXE
-        shell: pwsh
-        run: |
-          $publishDir = Join-Path $env:GITHUB_WORKSPACE "publish"
-
-          dotnet publish `
-            "$env:PROJECT_ROOT\src\BariMacro.App\BARI_MACRO.csproj" `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -o $publishDir 2>&1 |
-            Tee-Object -FilePath publish.log
-
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-          if (-not (Test-Path "$publishDir\BARI_MACRO.exe")) {
-            throw "BARI_MACRO.exe was not generated."
-          }
-
-          Write-Host "EXE generated successfully."
-
-      # STEP 7: Upload EXE and logs
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: BARI-MACRO-2.0.0-Windows-x64
-          path: |
-            publish/
-            restore.log
-            build.log
-            test.log
-            publish.log
-          if-no-files-found: warn
+            throw "BARI_MAC
