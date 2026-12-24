@@ -1,3 +1,4 @@
+
 name: Build BARI MACRO 2.0.1
 
 on:
@@ -6,45 +7,53 @@ on:
     branches: ["main"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
 
     steps:
-      # STEP 1: Checkout
+      # 1. Checkout
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # STEP 2: Setup .NET 8
+      # 2. Setup .NET 8
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      # STEP 3: Automatically find and extract source ZIP
-      - name: Extract ZIP
+      # 3. Find and extract the correct source ZIP
+      - name: Find and Extract BARI MACRO ZIP
         shell: pwsh
         run: |
           $repo = $env:GITHUB_WORKSPACE
 
-          $zip = Get-ChildItem $repo -Filter "*.zip" -File -Recurse |
+          $archives = @(
+            Get-ChildItem $repo -Filter "*.zip" -File -Recurse |
             Where-Object {
-              $_.FullName -notlike "*\publish\*" -and
-              $_.Name -like "*BARI*MACRO*"
-            } |
-            Sort-Object {
-              if ($_.Name -eq "BARI_MACRO_2.0.1_Source.zip") { 0 }
-              elseif ($_.Name -eq "BARI_MACRO_2.0.0_Source.zip") { 1 }
-              elseif ($_.Name -like "*Source*.zip") { 2 }
-              else { 3 }
-            } |
-            Select-Object -First 1
+              $_.Name -match "^BARI_MACRO.*Source.*\.zip$" -and
+              $_.FullName -notmatch "[\\/]publish[\\/]"
+            }
+          )
 
-          if (-not $zip) {
-            throw "No BARI MACRO ZIP file found in repository."
+          if ($archives.Count -eq 0) {
+            throw "No BARI MACRO source ZIP found."
           }
 
-          Write-Host "Selected source archive: $($zip.Name)"
+          $zip = $archives |
+            Sort-Object `
+              @{ Expression = {
+                if ($_.Name -match "^BARI_MACRO_2\.0\.1_Source") { 0 }
+                elseif ($_.Name -match "^BARI_MACRO_2\.0\.0_Source") { 1 }
+                else { 2 }
+              }; Ascending = $true },
+              @{ Expression = { $_.LastWriteTime }; Descending = $true } |
+            Select-Object -First 1
+
+          Write-Host "Selected archive: $($zip.FullName)"
 
           $extractDir = Join-Path $env:RUNNER_TEMP "BARI_MACRO_SOURCE"
 
@@ -52,83 +61,101 @@ jobs:
             Remove-Item $extractDir -Recurse -Force
           }
 
-          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extractDir -Force
+          New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
 
-          Write-Host "ZIP extracted successfully."
+          Expand-Archive `
+            -LiteralPath $zip.FullName `
+            -DestinationPath $extractDir `
+            -Force
 
-      # STEP 4: Locate solution and projects
-      - name: Locate project
+          Write-Host "Source extracted successfully."
+
+      # 4. Locate solution and projects
+      - name: Locate solution and projects
         shell: pwsh
         run: |
           $base = Join-Path $env:RUNNER_TEMP "BARI_MACRO_SOURCE"
 
-          $solution = Get-ChildItem $base -Filter "BARI_MACRO.sln" -File -Recurse |
-            Select-Object -First 1
+          $solutions = @(
+            Get-ChildItem $base -Filter "BARI_MACRO.sln" -File -Recurse
+          )
 
-          if (-not $solution) {
-            throw "BARI_MACRO.sln not found inside extracted ZIP."
+          if ($solutions.Count -eq 0) {
+            throw "BARI_MACRO.sln not found."
           }
 
+          $solution = $solutions | Select-Object -First 1
           $root = $solution.DirectoryName
 
           $testProject = Join-Path $root "tests/BariMacro.Tests/BariMacro.Tests.csproj"
           $appProject = Join-Path $root "src/BariMacro.App/BARI_MACRO.csproj"
 
           if (-not (Test-Path $testProject)) {
-            throw "Test project not found: $testProject"
+            throw "Test project missing: $testProject"
           }
 
           if (-not (Test-Path $appProject)) {
-            throw "Application project not found: $appProject"
+            throw "Application project missing: $appProject"
           }
 
           "PROJECT_ROOT=$root" >> $env:GITHUB_ENV
 
           Write-Host "Solution: $($solution.FullName)"
-          Write-Host "Project root: $root"
+          Write-Host "Application: $appProject"
+          Write-Host "Tests: $testProject"
 
-      # STEP 5: Restore dependencies
-      - name: Restore
+      # 5. Restore
+      - name: Restore dependencies
         shell: pwsh
         run: |
-          dotnet restore "$env:PROJECT_ROOT\BARI_MACRO.sln" 2>&1 |
+          dotnet restore "$env:PROJECT_ROOT\BARI_MACRO.sln" `
+            --verbosity minimal 2>&1 |
             Tee-Object -FilePath restore.log
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
 
-      # STEP 6: Build solution
-      - name: Build
+      # 6. Build
+      - name: Build Release
         shell: pwsh
         run: |
           dotnet build "$env:PROJECT_ROOT\BARI_MACRO.sln" `
             -c Release `
-            --no-restore 2>&1 |
+            --no-restore `
+            --verbosity minimal 2>&1 |
             Tee-Object -FilePath build.log
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
 
-      # STEP 7: Run tests
-      - name: Tests
+      # 7. Run tests
+      - name: Run tests
         shell: pwsh
         run: |
           dotnet run `
             --project "$env:PROJECT_ROOT\tests\BariMacro.Tests\BariMacro.Tests.csproj" `
-            -c Release 2>&1 |
+            -c Release `
+            --no-build `
+            --no-restore 2>&1 |
             Tee-Object -FilePath test.log
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
 
-      # STEP 8: Publish Windows x64 EXE
+      # 8. Publish Windows x64
       - name: Publish Windows x64 EXE
         shell: pwsh
         run: |
           $publishDir = Join-Path $env:GITHUB_WORKSPACE "publish"
+
+          if (Test-Path $publishDir) {
+            Remove-Item $publishDir -Recurse -Force
+          }
+
+          New-Item -ItemType Directory -Path $publishDir -Force | Out-Null
 
           dotnet publish `
             "$env:PROJECT_ROOT\src\BariMacro.App\BARI_MACRO.csproj" `
@@ -144,14 +171,18 @@ jobs:
             exit $LASTEXITCODE
           }
 
-          if (-not (Test-Path "$publishDir\BARI_MACRO.exe")) {
-            throw "BARI_MACRO.exe was not generated."
+          $exe = Get-ChildItem $publishDir -Filter "*.exe" -File |
+            Select-Object -First 1
+
+          if (-not $exe) {
+            throw "No EXE file was generated."
           }
 
-          Write-Host "EXE generated successfully."
+          Write-Host "EXE generated: $($exe.FullName)"
+          Write-Host "Size: $([math]::Round($exe.Length / 1MB, 2)) MB"
 
-      # STEP 9: Upload EXE and logs
-      - name: Upload artifacts
+      # 9. Upload artifacts, even after failure
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -163,3 +194,4 @@ jobs:
             test.log
             publish.log
           if-no-files-found: warn
+          retention-days: 14
